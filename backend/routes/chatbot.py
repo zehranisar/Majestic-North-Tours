@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 API_KEY = os.getenv("GEMINI_API_KEY")
+MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
 if API_KEY:
     genai.configure(api_key=API_KEY)
 
@@ -27,22 +29,38 @@ Rules:
 - Respond in same language as user (Urdu or English)"""
 
 
-@router.get("/chatbot/health")
-def chatbot_health():
-    return {"gemini_key_set": bool(API_KEY)}
+@router.get("/chatbot/debug")
+def chatbot_debug():
+    """Temporary diagnostic route. Delete after the chatbot works."""
+    if not API_KEY:
+        return {"key_set": False}
+    result = {"key_set": True, "model_in_use": MODEL_NAME}
+    try:
+        result["available_models"] = [
+            m.name for m in genai.list_models()
+            if "generateContent" in m.supported_generation_methods
+        ]
+    except Exception as e:
+        result["list_models_error"] = str(e)[:300]
+    try:
+        model = genai.GenerativeModel(MODEL_NAME)
+        r = model.generate_content("Say hi", request_options={"timeout": 20})
+        result["test_reply"] = r.text[:100]
+    except Exception as e:
+        result["test_error"] = str(e)[:300]
+    return result
 
 
 @router.post("/chatbot")
 def chat(data: dict):
     if not API_KEY:
         return {"response": "Zuko is not configured yet. Please contact us on WhatsApp: +92 325 1002509"}
-
     try:
         user_message = data.get("message", "")
         history = data.get("history", [])
 
         model = genai.GenerativeModel(
-            model_name="gemini-3.8-flash",
+            model_name=MODEL_NAME,
             system_instruction=SYSTEM_PROMPT
         )
 
@@ -55,7 +73,6 @@ def chat(data: dict):
 
         chat_session = model.start_chat(history=chat_history)
         response = chat_session.send_message(user_message, request_options={"timeout": 25})
-
         return {"response": response.text}
     except Exception as e:
         print(f"Chatbot error: {e}")
