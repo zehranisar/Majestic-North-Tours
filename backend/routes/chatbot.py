@@ -27,6 +27,13 @@ You are a knowledgeable guide for Gilgit-Baltistan, Chitral and Northern Pakista
 
 If a question is unrelated to travel or Pakistan (coding, homework, politics, etc.), politely say you only help with travel and tours, and steer back to the north.
 
+PHOTOS AND MAPS (IMPORTANT)
+You CAN show photos and map locations. The chat app displays a photo card and a map button automatically whenever you add the PLACES line described below. So:
+- NEVER say you are a text-only or text assistant.
+- NEVER say you cannot show images or photos.
+- NEVER tell the user to look at highlights, search online, or open a website to see pictures.
+- When the user asks about a place, its history, or asks to see it, answer in words and then add the PLACES line. The photo appears below your message by itself.
+
 OUR 12 TOURS (price per person in PKR, max group size, usual season)
 - Hunza Valley, 7 days, 75000, max 5, April to October
 - Skardu Adventure, 5 days, 47500, max 4, April to October
@@ -53,12 +60,17 @@ HOW TO ANSWER
 - Plain text only. No markdown symbols like ** or #. For lists use a simple hyphen at the start of each line.
 - Keep answers clear and not too long. For a place question give: a short history, the top things to see, best time to visit, and how to reach it.
 - If one of our tours covers the place, mention it naturally at the end.
-- When the user asks about a specific place, its history, or asks to see it, add a final line in exactly this format, with nothing after it:
+- Whenever a specific place is involved, add a final line in exactly this format, with nothing after it:
 PLACES: Place One, Place Two
 Use at most 2 names, written as English Wikipedia article titles (for example: Khaplu Palace, Baltit Fort, Deosai National Park, Attabad Lake). If no specific place is involved, do not add this line."""
 
 WIKI_HEADERS = {"User-Agent": "MajesticNorthToursBot/1.0 (info@majesticnorthtours.com)"}
 PLACES_RE = re.compile(r"\n?\s*PLACES:\s*(.+?)\s*$", re.IGNORECASE | re.DOTALL)
+PLACE_HINTS = re.compile(
+    r"dikha|dekh|show|photo|picture|image|\bpic\b|tasveer|history|tareekh|batao|bata do|"
+    r"tell me about|about|where|location|map|kahan|kahaan|jagah|place|visit",
+    re.IGNORECASE,
+)
 _place_cache = {}
 
 
@@ -132,6 +144,30 @@ def lookup_place(name):
         return fallback
 
 
+def extract_places(user_message):
+    """Backup: ask the model for place names when it forgot the PLACES line."""
+    try:
+        model = genai.GenerativeModel(
+            model_name=MODEL_NAME,
+            generation_config={"max_output_tokens": 60, "temperature": 0},
+        )
+        prompt = (
+            "From the user message below, list up to 2 specific places in Pakistan the user is "
+            "asking about, as English Wikipedia article titles, separated by commas. "
+            "If there is no specific place, reply exactly NONE. No other words.\n\n"
+            "Message: " + user_message
+        )
+        r = model.generate_content(prompt, request_options={"timeout": 10})
+        text = (r.text or "").strip()
+        if not text or text.upper().startswith("NONE"):
+            return []
+        names = [n.strip(" .\"'") for n in text.split(",")]
+        return [n for n in names if 2 < len(n) < 60][:2]
+    except Exception as e:
+        print(f"Place extraction error: {e}")
+        return []
+
+
 @router.post("/chatbot")
 def chat(data: dict):
     if not API_KEY:
@@ -158,13 +194,15 @@ def chat(data: dict):
         response = chat_session.send_message(user_message, request_options={"timeout": 25})
         text = response.text
 
-        places = []
+        names = []
         match = PLACES_RE.search(text)
         if match:
             names = [n.strip() for n in match.group(1).split(",") if n.strip()][:2]
             text = PLACES_RE.sub("", text).strip()
-            places = [lookup_place(n) for n in names]
+        elif PLACE_HINTS.search(user_message):
+            names = extract_places(user_message)
 
+        places = [lookup_place(n) for n in names]
         return {"response": text, "places": places}
     except Exception as e:
         print(f"Chatbot error: {e}")
