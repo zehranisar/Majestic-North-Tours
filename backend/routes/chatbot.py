@@ -27,12 +27,11 @@ You are a knowledgeable guide for Gilgit-Baltistan, Chitral and Northern Pakista
 
 If a question is unrelated to travel or Pakistan (coding, homework, politics, etc.), politely say you only help with travel and tours, and steer back to the north.
 
-PHOTOS AND MAPS (IMPORTANT)
-You CAN show photos and map locations. The chat app displays a photo card and a map button automatically whenever you add the PLACES line described below. So:
+PHOTOS, MAPS AND LINKS (IMPORTANT)
+The chat app automatically shows, under your answer, a photo card, a map button, and links to Google photos, YouTube videos and Instagram for the place. So:
 - NEVER say you are a text-only or text assistant.
-- NEVER say you cannot show images or photos.
-- NEVER tell the user to look at highlights, search online, or open a website to see pictures.
-- When the user asks about a place, its history, or asks to see it, answer in words and then add the PLACES line. The photo appears below your message by itself.
+- NEVER say you cannot show images, or apologise about images or your system.
+- Just answer in words, and the photos and links appear below by themselves.
 
 OUR 12 TOURS (price per person in PKR, max group size, usual season)
 - Hunza Valley, 7 days, 75000, max 5, April to October
@@ -64,11 +63,20 @@ HOW TO ANSWER
 PLACES: Place One, Place Two
 Use at most 2 names, written as English Wikipedia article titles (for example: Khaplu Palace, Baltit Fort, Deosai National Park, Attabad Lake). If no specific place is involved, do not add this line."""
 
+APP_NOTE = (
+    "\n\n(App note, do not repeat this: photos, map and photo/video links are shown automatically "
+    "under your answer. Never say you cannot show images. If a specific place is involved, end with the PLACES line.)"
+)
+
 WIKI_HEADERS = {"User-Agent": "MajesticNorthToursBot/1.0 (info@majesticnorthtours.com)"}
 PLACES_RE = re.compile(r"\n?\s*PLACES:\s*(.+?)\s*$", re.IGNORECASE | re.DOTALL)
 PLACE_HINTS = re.compile(
     r"dikha|dekh|show|photo|picture|image|\bpic\b|tasveer|history|tareekh|batao|bata do|"
     r"tell me about|about|where|location|map|kahan|kahaan|jagah|place|visit",
+    re.IGNORECASE,
+)
+BAD_REPLY = re.compile(
+    r"text assistant|text-only|system ki wajah|tasveer.*nazar|cannot show|can't show|unable to show|highlights",
     re.IGNORECASE,
 )
 _place_cache = {}
@@ -91,8 +99,18 @@ def _map_link(query):
     return "https://www.google.com/maps/search/?api=1&query=" + urllib.parse.quote(query)
 
 
+def _links(name):
+    """Search links that always work, even when Wikipedia has no photo."""
+    tag = re.sub(r"[^a-z0-9]", "", name.lower())
+    return {
+        "photos_url": "https://www.google.com/search?tbm=isch&q=" + urllib.parse.quote(name + " Pakistan"),
+        "video_url": "https://www.youtube.com/results?search_query=" + urllib.parse.quote(name + " Pakistan travel"),
+        "instagram_url": "https://www.instagram.com/explore/tags/" + tag + "/" if tag else None,
+    }
+
+
 def lookup_place(name):
-    """Return a card with image, description and map link. Always returns at least a map link."""
+    """Return a card with image, description, map link and search links."""
     if name in _place_cache:
         return _place_cache[name]
 
@@ -102,6 +120,7 @@ def lookup_place(name):
         "image": None,
         "map_url": _map_link(name + ", Pakistan"),
         "wiki_url": None,
+        **_links(name),
     }
 
     try:
@@ -136,6 +155,7 @@ def lookup_place(name):
             "image": image,
             "map_url": _map_link(map_query),
             "wiki_url": (data.get("content_urls") or {}).get("desktop", {}).get("page"),
+            **_links(name),
         }
         _place_cache[name] = card
         return card
@@ -185,13 +205,17 @@ def chat(data: dict):
 
         chat_history = []
         for msg in history:
+            content = msg["content"]
+            # Old replies where Zuko wrongly refused to show images would teach it to refuse again.
+            if msg["role"] != "user" and BAD_REPLY.search(content):
+                content = "Here is the information about the place you asked about."
             chat_history.append({
                 "role": "user" if msg["role"] == "user" else "model",
-                "parts": [msg["content"]],
+                "parts": [content],
             })
 
         chat_session = model.start_chat(history=chat_history)
-        response = chat_session.send_message(user_message, request_options={"timeout": 25})
+        response = chat_session.send_message(user_message + APP_NOTE, request_options={"timeout": 25})
         text = response.text
 
         names = []
